@@ -289,3 +289,93 @@ def render_json(files: list[FileMap], root_name: str) -> str:
         ],
     }
     return json.dumps(payload, indent=2)
+
+
+def _normalized_lines(path: Path) -> set:
+    """Line set with comments stripped and whitespace collapsed — the
+    cheap fingerprint used by duplicate detection."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return set()
+    out = set()
+    for ln in text.splitlines():
+        s = ln.strip()
+        if not s or s.startswith(("#", "//", "/*", "*", "--")):
+            continue
+        out.add(" ".join(s.split()))
+    return out
+
+
+def duplicate_finder(root: str | Path, threshold: float = 0.8,
+                     max_files: int = 400) -> list:
+    """Find near-duplicate source files by normalized-line Jaccard.
+
+    Returns [{"a": rel, "b": rel, "similarity": 0.0-1.0}] sorted by
+    similarity descending — a quick technical-debt triage list.
+    """
+    root = Path(root)
+    files = scan(root, max_files=max_files)
+    bodies = {}
+    for fm in files:
+        p = root / fm.path
+        if p.suffix in {".py", ".js", ".ts", ".jsx", ".tsx", ".c", ".h",
+                        ".cpp", ".go", ".rs", ".java"}:
+            bodies[fm.path] = _normalized_lines(p)
+    keys = sorted(bodies)
+    out = []
+    for i in range(len(keys)):
+        for j in range(i + 1, len(keys)):
+            a, b = bodies[keys[i]], bodies[keys[j]]
+            if not a or not b:
+                continue
+            inter = len(a & b)
+            sim = inter / min(len(a), len(b))
+            if sim >= threshold:
+                out.append({"a": keys[i], "b": keys[j],
+                            "similarity": round(sim, 3)})
+    out.sort(key=lambda r: -r["similarity"])
+    return out
+
+
+def import_graph(root: str | Path, max_files: int = 400) -> dict:
+    """Python import dependency graph.
+
+    Returns {"modules": {path: [deps, ...]}, "cycles": [[path, ...], ...]}
+    where deps are sibling module paths resolved from ``import`` /
+    ``from ... import`` statements.
+    """
+    root = Path(root)
+    modules: dict[str, list] = {}
+    for py in root.rglob("*.py"):
+        if any(part in IGNORE_DIRS for part in py.relative_to(root).parts):
+            continue
+        try:
+            tree = ast.parse(py.read_text(encoding="utf-8", errors="ignore"))
+        except (SyntaxError, ValueError):
+            continue
+        rel = str(py.relative_to(root)).replace("\\", "/")
+        deps = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    deps.append(a.name)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                deps.append(node.module)
+        modules[rel] = sorted(set(deps))
+    cycles = []
+    for start in modules:
+        stack = [(start, [start])]
+        while stack:
+            mod, trail = stack.pop()
+            for dep in modules[mod]:
+                base = dep.replace(".", "/") + ".py"
+                if base in modules:
+                    if base == start:
+                        # record the cycle only from its lexicographically
+                        # smallest member, so a<->b appears once, not twice
+                        if min(trail + [start]) == start:
+                            cycles.append(trail + [start])
+                    elif base not in trail:
+                        stack.append((base, trail + [base]))
+    return {"modules": modules, "cycles": cycles}
