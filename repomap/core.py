@@ -291,6 +291,59 @@ def render_json(files: list[FileMap], root_name: str) -> str:
     return json.dumps(payload, indent=2)
 
 
+def render_mermaid(files: list[FileMap], root_name: str) -> str:
+    """Render the file map as a Mermaid flowchart.
+
+    One node per top-level directory, one node per file with its symbol
+    count; directory -> file edges. Paste the output into any Markdown
+    viewer that renders Mermaid (GitHub, GitLab, VS Code).
+    """
+    by_dir: dict[str, list[FileMap]] = {}
+    for fm in files:
+        top = fm.path.split("/")[0] if "/" in fm.path else "."
+        by_dir.setdefault(top, []).append(fm)
+    lines = [f"```mermaid", "flowchart TD"]
+    lines.append(f"    root[\"{root_name}\"]")
+    dir_ids = {}
+    for i, d in enumerate(sorted(by_dir)):
+        nid = f"dir{i}"
+        dir_ids[d] = nid
+        lines.append(f"    {nid}[\"{d}/\"]")
+        lines.append(f"    root --> {nid}")
+        for j, fm in enumerate(by_dir[d]):
+            fid = f"{nid}f{j}"
+            label = fm.path.replace('"', "'")
+            n = len(fm.symbols)
+            lines.append(f"    {fid}(\"{label} · {n} sym\")")
+            lines.append(f"    {nid} --> {fid}")
+    lines.append("```")
+    return "\n".join(lines)
+
+
+def python_complexity(path: str | Path) -> dict:
+    """Cyclomatic complexity of a Python file via ``ast``.
+
+    Returns {"file", "functions": [{"name", "line", "complexity"}],
+    "file_total"}. Counts ``if/elif/for/while/except/with`` and
+    boolean operators in each function — the classic McCabe measure.
+    """
+    tree = ast.parse(Path(path).read_text(encoding="utf-8", errors="ignore"))
+    funcs = [n for n in ast.walk(tree)
+             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    out = []
+    for fn in funcs:
+        c = 1
+        for node in ast.walk(fn):
+            if isinstance(node, (ast.If, ast.For, ast.While, ast.ExceptHandler,
+                                 ast.With, ast.AsyncWith)):
+                c += 1
+            elif isinstance(node, ast.BoolOp):
+                c += len(node.values) - 1
+        out.append({"name": fn.name, "line": fn.lineno, "complexity": c})
+    return {"file": str(Path(path)), "functions": out,
+            "file_total": sum(f["complexity"] for f in out)}
+
+
 def _normalized_lines(path: Path) -> set:
     """Line set with comments stripped and whitespace collapsed — the
     cheap fingerprint used by duplicate detection."""
