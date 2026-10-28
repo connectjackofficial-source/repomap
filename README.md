@@ -55,6 +55,13 @@ python -m repomap.cli . --file-stats
 # biggest files by byte size — first stop when a repo feels heavy
 python -m repomap.cli . --largest 5
 # {"largest": [{"path": "data/model.bin", "bytes": 5000}, ...]}
+
+# Mermaid flowchart of the map — paste into any Markdown renderer
+python -m repomap.cli . --format mermaid -o MAP.md
+
+# cyclomatic complexity of one Python file (McCabe)
+python -m repomap.cli . --complexity src/server.py
+# {"file": "src/server.py", "functions": [{"name": "listen", "line": 12, "complexity": 6}], ...}
 ```
 
 `--file-stats` counts **every** file on disk (not just parseable modules),
