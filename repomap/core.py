@@ -432,3 +432,75 @@ def import_graph(root: str | Path, max_files: int = 400) -> dict:
                     elif base not in trail:
                         stack.append((base, trail + [base]))
     return {"modules": modules, "cycles": cycles}
+
+
+def render_dot(graph: dict, root_name: str = "repo") -> str:
+    """Render an import graph as Graphviz DOT.
+
+    *graph* is the return value of :func:`import_graph`. Edges are drawn
+    only between modules in the graph, so the output stays readable
+    instead of pointing at every third-party package. Cycles are
+    highlighted in red, which makes them visible in the rendered image
+    without opening the source.
+    """
+    modules = graph.get("modules", {})
+    ids = {path: f"m{i}" for i, path in enumerate(sorted(modules))}
+    cyclic = set()
+    for cycle in graph.get("cycles", []):
+        for node in cycle:
+            cyclic.add(node)
+    lines = [f"digraph {root_name} {{", "  rankdir=LR;",
+             '  node [shape=box, fontsize=10, style="rounded,filled",'
+             ' fillcolor="#eef3ff"];']
+    for path, nid in ids.items():
+        color = ' fillcolor="#ffe0e0", color="#c00"' if path in cyclic else ""
+        lines.append(f'  {nid} [label="{path}"{color}];')
+    for path, deps in modules.items():
+        for dep in deps:
+            base = dep.replace(".", "/") + ".py"
+            if base in ids:
+                lines.append(f"  {ids[path]} -> {ids[base]};")
+    lines.append("}")
+    return "\n".join(lines)
+
+
+DOCSTRING_SKIP_NAMES = {"__init__", "__repr__", "__str__", "__eq__"}
+
+
+def docstring_coverage(root: str | Path, max_files: int = 400) -> dict:
+    """Share of public Python defs/classes that carry a docstring.
+
+    Counts module-level and class-level functions plus classes, skipping
+    dunders. Returns {"defs", "documented", "coverage", "undocumented":
+    [{"file", "name", "line"}]} — the fastest single number for "is this
+    repo documented enough for an agent to work in?".
+    """
+    root = Path(root)
+    defs = documented = 0
+    missing = []
+    scanned = 0
+    for py in sorted(root.rglob("*.py")):
+        if any(part in IGNORE_DIRS for part in py.relative_to(root).parts):
+            continue
+        if scanned >= max_files:
+            break
+        scanned += 1
+        try:
+            tree = ast.parse(py.read_text(encoding="utf-8", errors="ignore"))
+        except (SyntaxError, ValueError):
+            continue
+        rel = str(py.relative_to(root)).replace("\\", "/")
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                 ast.ClassDef)):
+                if node.name in DOCSTRING_SKIP_NAMES:
+                    continue
+                defs += 1
+                if ast.get_docstring(node):
+                    documented += 1
+                else:
+                    missing.append({"file": rel, "name": node.name,
+                                    "line": node.lineno})
+    return {"defs": defs, "documented": documented,
+            "coverage": round(documented / defs, 3) if defs else 1.0,
+            "undocumented": missing}
