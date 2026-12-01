@@ -62,6 +62,13 @@ python -m repomap.cli . --format mermaid -o MAP.md
 # cyclomatic complexity of one Python file (McCabe)
 python -m repomap.cli . --complexity src/server.py
 # {"file": "src/server.py", "functions": [{"name": "listen", "line": 12, "complexity": 6}], ...}
+
+# import graph as Graphviz DOT (cycles highlighted in red)
+python -m repomap.cli . --format dot -o imports.dot
+
+# share of public defs that carry a docstring
+python -m repomap.cli . --docstrings
+# {"defs": 55, "documented": 13, "coverage": 0.236, "undocumented": [...]}
 ```
 
 `--file-stats` counts **every** file on disk (not just parseable modules),
