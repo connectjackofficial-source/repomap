@@ -30,9 +30,10 @@ def test_min_symbols_filter():
         (root / "pkg").mkdir(parents=True)
         (root / "pkg" / "a.py").write_text(
             "def one(): pass\nclass Two:\n    pass\n", encoding="utf-8")
-        (root / "pkg" / "b.py").write_text("X = 1\n", encoding="utf-8")
+        (root / "pkg" / "b.py").write_text("def four(): pass\n", encoding="utf-8")
         all_files = scan(root, min_symbols=1)
-        # b.py has one constant -> included
+        # b.py has one function -> included; module constants are not
+        # symbols, so they would be filtered out here
         assert len(all_files) == 2
         only_big = scan(root, min_symbols=2)
         # only a.py qualifies
